@@ -6,7 +6,8 @@
 // Invariant ที่ล็อก:
 //   (A) helper เพดาน = สต็อก "คลังเดียวที่ deduct จะตัดจริง" — เงื่อนไขเดียวกับ precheck ใน doCheckout
 //   (B) ทุกทางเพิ่มสินค้าใน POS (การ์ด "+", สแกน, ปุ่ม + ในตะกร้า) เช็คเพดานก่อนเพิ่ม
-//   (C) products → cart (ตรวจรายการ) → payment-select — ไม่ข้ามไปจ่ายเงินตรง ๆ
+//   (C) หน้าเลือกสินค้า → cart (ตรวจรายการ) → payment-select — ไม่ข้ามไปจ่ายเงินตรง ๆ
+//       (ปุ่ม "เก็บเงิน" บนหน้า home ยังไป payment-select ตรง ๆ ตามเดิม เพราะ home แสดงรายการอยู่แล้ว — precheck คุม)
 //   (D) precheck ใน doCheckout ยังอยู่ครบ (หน้าใหม่เป็น UX gate ไม่ใช่ตัวแทนด่านจริง)
 // Run: node --test tests/pos_cart_stock_cap_guard.test.js
 import { test } from "node:test";
@@ -137,6 +138,16 @@ test("(B3) ปุ่ม + ในหน้าตรวจรายการเช
   const iQty = cart.indexOf("item.qty = Number(item.qty || 0) + 1");
   assert.ok(iInc !== -1 && iQty !== -1 && iInc < iQty);
   assert.match(cart.slice(iInc, iQty), /posCanAddToCart\(state, id, _posWarehouseId, 1\)[\s\S]*?if \(!chk\.ok\) \{[\s\S]*?return;\s*\}/);
+});
+
+test("(B4) หลังแถวหาย (ลบ / ลดจนเหลือ 0) พักทุก action 350ms — กัน click ซ้อนไปโดนแถวถัดไป", () => {
+  const cart = viewBranch("cart");
+  const iWin = cart.indexOf("if (Date.now() - _posCartRowRemovedAt < 350) return;");
+  const iGuard = cart.indexOf("_posCartTouchGuard.shouldSkip(");
+  const iMut = cart.indexOf('act === "inc"');
+  assert.ok(iWin !== -1 && iWin < iGuard && iGuard < iMut, "เช็คหน้าต่างเวลา ก่อน guard ราย id ก่อนแก้ตะกร้า");
+  assert.match(cart, /const _rowsBefore = state\.cart\.length;/);
+  assert.match(cart, /if \(state\.cart\.length < _rowsBefore\) _posCartRowRemovedAt = Date\.now\(\);/);
 });
 
 test("(C1) หน้าเลือกสินค้า: ปุ่มยอดรวมไปหน้า cart ไม่ข้ามไป payment-select", () => {

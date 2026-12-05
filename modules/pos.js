@@ -83,6 +83,9 @@ let _posWarehouseId = (() => { try { return localStorage.getItem("bsk_pos_wareho
 let _posLastAdd = { id: null, t: 0 };
 // Phase 649: guard เดียวกันสำหรับปุ่ม [− +] / ลบ ในหน้าตรวจรายการ (key = action:id)
 const _posCartTouchGuard = makePickerTouchGuard(350);
+// Phase 649: เวลาที่แถวล่าสุดถูกลบออกจากหน้าตรวจรายการ — แถวถัดไปเลื่อนขึ้นมาใต้นิ้ว → click ซ้อน (double-fire)
+//   จะมี id คนละตัวและหลุด guard ราย id ได้ จึงพักทุก action ในหน้านี้ 350ms หลังมีแถวหาย
+let _posCartRowRemovedAt = 0;
 
 // ═══════════════════════════════════════════════════════════
 // Phase 89.2: helper round-to-2-decimals
@@ -1189,7 +1192,9 @@ function renderPosView(ctx) {
       const btn = e.target.closest("[data-cart-act]");
       if (!btn || btn.disabled) return;
       const act = btn.dataset.cartAct, id = btn.dataset.cartId;
+      if (Date.now() - _posCartRowRemovedAt < 350) return;
       if (_posCartTouchGuard.shouldSkip(act + ":" + id)) return;
+      const _rowsBefore = state.cart.length;
       const item = state.cart.find(x => String(x.id) === String(id));
       if (!item) return;
       if (act === "inc") {
@@ -1202,6 +1207,7 @@ function renderPosView(ctx) {
       } else if (act === "del") {
         state.cart = state.cart.filter(x => String(x.id) !== String(id));
       } else { return; }
+      if (state.cart.length < _rowsBefore) _posCartRowRemovedAt = Date.now();
       localStorage.setItem("bsk_cart_v2", JSON.stringify(state.cart));
       renderPosView(ctx);
     }, { signal });
