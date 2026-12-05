@@ -8,6 +8,8 @@ import { postJournalForSale, _isAfterEffective } from "./accounting/auto_post.js
 // Phase 89.42: single-flight guard for POS checkout (replaces brittle window._checkoutRunning manual flag)
 import { createInflightGuard } from "./_inflight_guard.js";
 import { pickAutoWarehouseStock } from "./warehouse_pick.js";
+// Phase 649: กัน double-fire จอสัมผัส (1 แตะ = 2 click) บนปุ่ม [− +] ของหน้าตรวจรายการ — reuse helper เดิม (UI ล้วน)
+import { makePickerTouchGuard } from "./picker_cart.js";
 // Phase 555 (audit S12): expand bundle recipe → children เพื่อคิด COGS ที่ถูกของ bundle (pure, reuse deduct-side math)
 import { expandBundleForRevert } from "./bundle_revert.js";
 
@@ -65,7 +67,7 @@ function xhrPostPOS(table, payload, returnData = false) {
 // ═══════════════════════════════════════════════════════════
 //  POS FLOW (ตาม FlowAccount):
 //  home → quick-numpad → payment-select → (cash | transfer | card) → done
-//  home → products → payment-select → ...
+//  home → products → cart (ตรวจรายการ — Phase 649) → payment-select → ...
 //  home → scanner
 //  home → qr-show (ดู QR รับเงินอย่างเดียว)
 // ═══════════════════════════════════════════════════════════
@@ -79,6 +81,8 @@ let selectedBankIdx = 0;
 let _posWarehouseId = (() => { try { return localStorage.getItem("bsk_pos_warehouse") || ""; } catch(_e) { return ""; } })();
 // Phase 464: กัน double-add จาก double-fire จอสัมผัส (1 แตะ = 2 click) — จำ id+เวลา add ล่าสุด
 let _posLastAdd = { id: null, t: 0 };
+// Phase 649: guard เดียวกันสำหรับปุ่ม [− +] / ลบ ในหน้าตรวจรายการ (key = action:id)
+const _posCartTouchGuard = makePickerTouchGuard(350);
 
 // ═══════════════════════════════════════════════════════════
 // Phase 89.2: helper round-to-2-decimals
@@ -371,7 +375,10 @@ function renderPosView(ctx) {
       <div class="panel pos-cart-summary">
         <div class="row">
           <h3 style="margin:0">ตะกร้าสินค้า</h3>
-          <button id="posCartClear" class="btn light" style="font-size:12px;padding:6px 12px">ล้าง</button>
+          <div style="display:flex;gap:6px">
+            <button id="posCartEdit" class="btn light" style="font-size:12px;padding:6px 12px">แก้ไขรายการ</button>
+            <button id="posCartClear" class="btn light" style="font-size:12px;padding:6px 12px">ล้าง</button>
+          </div>
         </div>
         <div class="pos-cart-items mt16">${renderCartCompact(state.cart)}</div>
         <div class="pos-cart-footer mt16">
@@ -434,6 +441,9 @@ function renderPosView(ctx) {
     document.getElementById("posGoPayBtn")?.addEventListener("click", () => {
       quickPayAmount = cartTotal;
       posView = "payment-select"; renderPosView(ctx);
+    }, { signal });
+    document.getElementById("posCartEdit")?.addEventListener("click", () => {
+      posView = "cart"; renderPosView(ctx);
     }, { signal });
     document.getElementById("posCartClear")?.addEventListener("click", () => {
       state.cart = []; localStorage.setItem("bsk_cart_v2", JSON.stringify(state.cart));
@@ -598,9 +608,9 @@ function renderPosView(ctx) {
     }, { signal });
 
     document.getElementById("posBack")?.addEventListener("click", () => {
-      // กลับไป numpad ถ้ามาจาก quick-pay, กลับ products ถ้ามาจากตะกร้า
+      // กลับไป numpad ถ้ามาจาก quick-pay, กลับหน้าตรวจรายการ (Phase 649) ถ้ามาจากตะกร้า
       if (state.cart.length > 0 && quickPayAmount === cartTotal) {
-        posView = "home";
+        posView = "cart";
       } else {
         posView = "quick-numpad";
       }
@@ -1132,8 +1142,8 @@ function renderPosView(ctx) {
     }, { signal });
     document.getElementById("posStickyPayBtn")?.addEventListener("click", () => {
       if (state.cart.length === 0) { window.App?.showToast?.("ยังไม่มีสินค้าในบิล"); return; }
-      quickPayAmount = cartSum(state.cart);
-      posView = "payment-select"; renderPosView(ctx);
+      // Phase 649: ไปหน้าตรวจรายการก่อน (ดู/แก้จำนวน/ลบ) — ไม่ข้ามไปจอจ่ายเงินทันที
+      posView = "cart"; renderPosView(ctx);
     }, { signal });
 
     bindProductList(state, ctx, signal);
@@ -1141,6 +1151,70 @@ function renderPosView(ctx) {
     bindPriceEdit(state, ctx, signal);
     bindWarehouseChips(ctx, signal);
 
+
+  // ═══════════════════════════════════════════════════════
+  //  CART — ตรวจรายการก่อนเก็บเงิน (Phase 649)
+  //  UI/local-state ล้วน: แก้ได้แค่ qty ใน state.cart + localStorage — ไม่แตะ stock/sale/JV.
+  //  ด่านกันขายเกินจริงยังเป็น precheck ใน doCheckout + CAS floor ตอนตัดสต็อก (ไม่ถูกแตะ).
+  // ═══════════════════════════════════════════════════════
+  } else if (posView === "cart") {
+    if (state.cart.length === 0) { posView = "products"; renderPosView(ctx); return; }
+    const _picked = _posWarehouseId && String(_posWarehouseId) !== "" && String(_posWarehouseId) !== "auto";
+    const _whLabel = _picked
+      ? ((state.warehouses || []).find(w => String(w.id) === String(_posWarehouseId))?.name || "")
+      : "อัตโนมัติ";
+
+    el.innerHTML = `
+      <div class="pos-subpage-header">
+        <button class="btn light pos-back-btn" id="posBack">←</button>
+        <h3 style="margin:0">ตรวจรายการ</h3>
+        <button class="btn light" id="posCartAddMore" style="font-size:13px;padding:8px 12px">+ เพิ่มสินค้า</button>
+      </div>
+      <div class="sku" style="margin-bottom:8px">ขายจากคลัง: ${escHtml(_whLabel)}</div>
+      <div id="posCartReview" class="pos-cart-review">${renderCartReview(state)}</div>
+      <div class="pos-sticky-cart">
+        <button id="posTrashCart" class="btn light" style="padding:10px 12px" aria-label="ล้างบิล">🗑️</button>
+        <button id="posCartPayBtn" class="pos-sticky-pay-btn">เก็บเงิน ${cartQty} รายการ &nbsp;&nbsp; ฿${moneyNum(cartTotal)}</button>
+      </div>
+    `;
+
+    const _toProducts = () => { posView = "products"; renderPosView(ctx); };
+    document.getElementById("posBack")?.addEventListener("click", _toProducts, { signal });
+    document.getElementById("posCartAddMore")?.addEventListener("click", _toProducts, { signal });
+    document.getElementById("posTrashCart")?.addEventListener("click", () => {
+      state.cart = []; localStorage.setItem("bsk_cart_v2", JSON.stringify(state.cart));
+      posView = "products"; renderPosView(ctx);
+    }, { signal });
+    document.getElementById("posCartReview")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-cart-act]");
+      if (!btn || btn.disabled) return;
+      const act = btn.dataset.cartAct, id = btn.dataset.cartId;
+      if (_posCartTouchGuard.shouldSkip(act + ":" + id)) return;
+      const item = state.cart.find(x => String(x.id) === String(id));
+      if (!item) return;
+      if (act === "inc") {
+        const chk = posCanAddToCart(state, id, _posWarehouseId, 1);
+        if (!chk.ok) { window.App?.showToast?.(_posStockCapMsg(item.name, chk)); return; }
+        item.qty = Number(item.qty || 0) + 1;
+      } else if (act === "dec") {
+        item.qty = Number(item.qty || 0) - 1;
+        if (item.qty <= 0) state.cart = state.cart.filter(x => String(x.id) !== String(id));
+      } else if (act === "del") {
+        state.cart = state.cart.filter(x => String(x.id) !== String(id));
+      } else { return; }
+      localStorage.setItem("bsk_cart_v2", JSON.stringify(state.cart));
+      renderPosView(ctx);
+    }, { signal });
+    document.getElementById("posCartPayBtn")?.addEventListener("click", () => {
+      // กันขายเกินตั้งแต่หน้านี้ (ตะกร้าค้างจากรอบก่อน / เปลี่ยนคลัง) — ข้อความเดียวกับ precheck ตอน checkout
+      const short = posCartShortages(state, _posWarehouseId);
+      if (short.length > 0) {
+        window.App?.showToast?.(`⚠️ สต็อกไม่พอ — ${short.slice(0, 3).map(x => `${x.name}: มี ${x.avail} (ในบิล ${x.qty})`).join(" · ")}${short.length > 3 ? " …" : ""} — โปรดลดจำนวน`);
+        return;
+      }
+      quickPayAmount = cartSum(state.cart);
+      posView = "payment-select"; renderPosView(ctx);
+    }, { signal });
 
   // ═══════════════════════════════════════════════════════
   //  SCANNER — สแกนบาร์โค้ด / QR
@@ -1751,6 +1825,13 @@ function bindProductList(state, ctx, signal) {
     const now = Date.now();
     if (id === _posLastAdd.id && (now - _posLastAdd.t) < 350) return;
     _posLastAdd = { id, t: now };
+    // Phase 649: จำกัดจำนวนตามสต็อกคลังที่จะตัดจริง "ตั้งแต่ตอนกดเพิ่ม" (เดิมรู้ตอน checkout เท่านั้น)
+    const chk = posCanAddToCart(state, id, _posWarehouseId, 1);
+    if (!chk.ok) {
+      const _pn = (state.products || []).find(x => String(x.id) === String(id))?.name || "";
+      window.App?.showToast?.(_posStockCapMsg(_pn, chk));
+      return;
+    }
     // silent = ไม่ re-render ทั้งหน้า → อยู่หน้าเลือกสินค้าเดิม เพิ่มได้หลายรายการรวด (ไม่เด้งกลับ home)
     ctx.addToCart(id, { silent: true });
     updateStickyBar(state);
@@ -1952,6 +2033,14 @@ function handleScanResult(code, ctx) {
   );
   const resultEl = document.getElementById("posScanResult");
   if (product) {
+    // Phase 649: สแกนก็ต้องไม่เกินสต็อกคลังที่จะตัดจริง
+    const chk = posCanAddToCart(ctx.state, product.id, _posWarehouseId, 1);
+    if (!chk.ok) {
+      const msg = _posStockCapMsg(product.name, chk);
+      if (resultEl) resultEl.innerHTML = `<div class="badge low" style="font-size:14px;padding:8px 16px">${escHtml(msg)}</div>`;
+      window.App?.showToast?.(msg);
+      return;
+    }
     ctx.addToCart(product.id);
     if (resultEl) resultEl.innerHTML = `<div class="badge ok" style="font-size:14px;padding:8px 16px">เพิ่ม "${escHtml(product.name)}" แล้ว</div>`;
     window.App?.showToast?.(`เพิ่ม ${product.name} ลงบิล`);
@@ -2018,6 +2107,74 @@ function renderProductCards(products, canEdit = false, state = null) {
         ${remain !== null ? `<div style="font-size:11px;color:#0f766e;font-weight:700;margin-top:2px">🔻 ตัดจาก ${escHtml(whName)} • คงเหลือ ${Number(remain).toLocaleString()} ชิ้น</div>` : ""}
       </div>
       <button class="btn primary pos-add-btn" data-add-pos-product-id="${p.id}" style="touch-action:manipulation">+</button>
+    </div>`;
+  }).join("");
+}
+
+// ═══════════════════════════════════════════════════════════
+// Phase 649 — เพดานจำนวนในตะกร้า = สต็อก "คลังเดียวที่ deduct จะตัดจริง"
+//   ★ ต้องตรงกับ precheck ใน doCheckout (Phase 473/480) ทุกเงื่อนไข — ดู tests/pos_cart_stock_cap_guard.test.js
+//   picked → warehouse_stock ของคลังที่เลือก; auto → pickAutoWarehouseStock; ไม่มี warehouse row → products.stock.
+//   คืน null = ไม่จำกัด (service / non_stock / ไม่พบสินค้า — precheck ก็ข้ามกลุ่มนี้เหมือนกัน).
+//   pure: อ่าน state อย่างเดียว ไม่ mutate.
+// ═══════════════════════════════════════════════════════════
+export function posCartAvail(state, productId, whId) {
+  const p = ((state && state.products) || []).find(x => String(x.id) === String(productId));
+  if (!p || p.product_type === "service" || p.product_type === "non_stock") return null;
+  const picked = whId && String(whId) !== "" && String(whId) !== "auto";
+  if (picked) return _posWhStock(state, productId, whId);
+  const pick = pickAutoWarehouseStock(state, productId);
+  return pick ? Number(pick.stock || 0) : Number(p.stock || 0);
+}
+// เพิ่มอีก addQty ชิ้นได้ไหม — { ok, avail, inCart }
+export function posCanAddToCart(state, productId, whId, addQty = 1) {
+  const avail = posCartAvail(state, productId, whId);
+  const inCart = ((state && state.cart) || []).reduce(
+    (s, i) => (String(i.id) === String(productId) ? s + Number(i.qty || 0) : s), 0);
+  return { ok: avail === null || inCart + Number(addQty || 0) <= avail, avail, inCart };
+}
+// รายการในตะกร้าที่จำนวนเกินสต็อก — [{ id, name, qty, avail }]
+export function posCartShortages(state, whId) {
+  const out = [];
+  for (const it of ((state && state.cart) || [])) {
+    const avail = posCartAvail(state, it.id, whId);
+    if (avail !== null && Number(it.qty || 0) > avail) out.push({ id: it.id, name: it.name || String(it.id), qty: Number(it.qty || 0), avail });
+  }
+  return out;
+}
+function _posStockCapMsg(name, chk) {
+  return `⚠️ สต็อกไม่พอ — ${name || "สินค้า"}: มี ${Number(chk.avail || 0).toLocaleString()} ชิ้น (ในบิล ${Number(chk.inCart || 0).toLocaleString()})`;
+}
+
+// Phase 649: แถวรายการในหน้าตรวจรายการ — [− qty +] / ✕ / ยอดต่อบรรทัด / คงเหลือ. ทุกค่าจาก DB ผ่าน escHtml.
+function renderCartReview(state) {
+  return (state.cart || []).map(item => {
+    const avail = posCartAvail(state, item.id, _posWarehouseId);
+    const qty = Number(item.qty || 0);
+    const over = avail !== null && qty > avail;
+    const atMax = avail !== null && qty >= avail;
+    const id = escHtml(String(item.id));
+    const stockLine = avail === null ? ""
+      : over ? `<div class="pos-cart-review-warn">⚠️ เกินสต็อก — มี ${Number(avail).toLocaleString()} ชิ้น</div>`
+      : `<div class="sku">คงเหลือ ${Number(avail).toLocaleString()} ชิ้น</div>`;
+    return `
+    <div class="pos-cart-review-item${over ? " over" : ""}">
+      <div class="pos-cart-review-top">
+        <div class="pos-cart-item-info">
+          <div style="font-weight:800">${escHtml(item.name)}</div>
+          <div class="sku">${money(item.price)} / ชิ้น</div>
+          ${stockLine}
+        </div>
+        <button class="pos-cart-review-del" data-cart-act="del" data-cart-id="${id}" aria-label="ลบรายการ">✕</button>
+      </div>
+      <div class="pos-cart-review-bottom">
+        <div class="pos-cart-qty">
+          <button class="pos-cart-qty-btn" data-cart-act="dec" data-cart-id="${id}" aria-label="ลดจำนวน">−</button>
+          <span class="pos-cart-qty-val">${qty.toLocaleString()}</span>
+          <button class="pos-cart-qty-btn" data-cart-act="inc" data-cart-id="${id}" aria-label="เพิ่มจำนวน"${atMax ? " disabled" : ""}>+</button>
+        </div>
+        <div class="pos-cart-review-total">${money(round2(qty * Number(item.price || 0)))}</div>
+      </div>
     </div>`;
   }).join("");
 }

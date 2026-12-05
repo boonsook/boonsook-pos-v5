@@ -1,5 +1,15 @@
 # 📋 HANDOFF — Boonsook POS V5 PRO
 
+**Phase 649 — IMPLEMENTED · รอ Codex ตรวจ + owner smoke · ยังไม่ merge · ยังไม่ deploy (2026-12-05 · build 646 / v5.69.113 · branch `ccr-c3fa2170-0y6kgd` จาก main `ea54b21`)**
+- ที่มา: owner เจอหน้างาน (build 645) — สินค้าคงเหลือ 2 ชิ้น กด "+" ได้ไม่จำกัด และปุ่มยอดรวมพาไปจอ "เก็บเงินด้วย" ทันที ไม่มีหน้าดู/แก้รายการ
+- ต้นเหตุ: `addToCart` (`main.js`) จำกัดจำนวนเฉพาะเมื่อปิด `allowNegativeStock` (ค่าเริ่มต้น = เปิด) และเทียบ `products.stock` รวม ไม่ใช่คลังที่เลือก · ด่านกันขายเกิน (precheck Phase 473/480) ทำงานตอน checkout เท่านั้น · ปุ่ม sticky ของหน้าเลือกสินค้า (Phase 464) ตั้ง `posView = "payment-select"` ตรง ๆ · `changeQty`/`removeFromCart` ถูกส่งเข้า POS แต่ไม่มีจุดใดเรียก
+- แก้ (`modules/pos.js`, `style.css`): (1) helper `posCartAvail` / `posCanAddToCart` / `posCartShortages` — เพดาน = สต็อกคลังเดียวที่ deduct จะตัดจริง เงื่อนไขชุดเดียวกับ precheck · (2) การ์ด "+" และสแกนบาร์โค้ดเช็คเพดานก่อนเพิ่ม · (3) view ใหม่ `cart` "ตรวจรายการ" ([− qty +] / ลบ / คงเหลือ / เตือนเกินสต็อก) คั่นระหว่างเลือกสินค้ากับจอเก็บเงิน · back จากจอเก็บเงินกลับหน้า cart · หน้า home มีปุ่ม "แก้ไขรายการ"
+- ไม่แตะ: `doCheckout` (precheck/CAS/idempotency key/credit), `main.js`, deduct, JV, schema, SQL, API · หน้า cart เป็น UI/local-state ล้วน (แก้ `state.cart` + `bsk_cart_v2`)
+- ทดสอบ: lint 0 errors · unit 3,940/3,940 (ใหม่ `tests/pos_cart_stock_cap_guard.test.js` 15 ข้อ) · E2E 436/436 (ใน cloud session ต้องชี้ executablePath เอง: 360 ผ่านด้วย chromium, ชุด PDF 3 spec 120 ข้อผ่านด้วย headless shell — รอผล CI เป็นตัวตัดสิน) · smoke เบราว์เซอร์จริงด้วย state จำลองที่ 360/390/1280: เพิ่มได้ 2 ชิ้นชิ้นที่ 3 ถูกบล็อก, แก้จำนวน, double-click = +1, ตะกร้าเกินถูกบล็อกก่อนจ่าย, ไม่มี horizontal overflow
+- ยังไม่ได้ทำ: owner smoke ด้วยข้อมูลจริง (Iron Rule 6) · Codex review · merge · deploy
+- ข้อสังเกตแยกงาน: PR #249 (build 645) ไม่มีบันทึกใน HANDOFF · branch `claude/phase-648-line-chat-inbox` และ PR #245 ยังอ้าง build 643 ต้อง rebump ก่อน merge
+- **STOP — รอ review**
+
 **Phase 647 — CLOSED (2026-11-26 · merge `640b96c` · deploy ผ่าน · build คง 642 / v5.69.109)**
 - สถานะ: **SQL 647 APPLIED (2026-11-25) · Post-check PASS · C4 PASS (2026-11-26, sale_id=279) · PR #246 MERGED + DEPLOYED** · รายละเอียดเต็มและตาราง SHA-256 ดู `DB_MIGRATIONS_APPLIED.md` หมวด "✅ Applied — 2026-11-25" หัวข้อ "ผล C4" และ "ปิด release Phase 647"
 - PR #246 (https://github.com/boonsook/boonsook-pos-v5/pull/246) merge เข้า `main` เวลา **20:32:47 น.** เวลาไทย 2026-11-26 ที่ merge commit `640b96c40526afd1ef87084675045e42fc41c7ff` (parents `254f092` + `dfe1efe` — head สุดท้ายของ PR = เอกสารปิด C4 `3f089fd` + Pages allowlist r1 `47a5c68` + ตรึง Node 24.14.0 / Wrangler 4.168.0 r2 `dfe1efe`)

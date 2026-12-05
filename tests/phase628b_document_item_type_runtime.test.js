@@ -898,14 +898,14 @@ test("I5 [structural] Phase 625/629 anchors: item input qt-li-name บรรท�
 });
 
 // Build pin เลื่อนตาม marker — ความเข้มเท่าเดิม
-test("I6 [structural] build 645 / v5.69.112 / cache-v645 ตรงกันทุกจุด", () => {
+test("I6 [structural] build 646 / v5.69.113 / cache-v646 ตรงกันทุกจุด", () => {
   const html = read("index.html");
   const sw = read("sw.js");
-  assert.match(html, /data-app-build="645" data-app-version="5\.69\.112"/);
+  assert.match(html, /data-app-build="646" data-app-version="5\.69\.113"/);
   for (const asset of ["style.css", "doc-print.css", "selfheal.js", "main.js", "boot.js"]) {
-    assert.ok(html.includes(`${asset}?v=645`), `${asset}?v=645`);
+    assert.ok(html.includes(`${asset}?v=646`), `${asset}?v=646`);
   }
-  assert.match(sw, /^const CACHE_NAME = 'boonsook-pos-v5-cache-v645';$/m);
-  assert.match(sw, /^const SW_BUILD = '645';$/m);
-  assert.match(sw.split("\n")[1], /^\/\/ v645 \(/, "phase comment บรรทัดบนสุดต้องเป็น v645");
+  assert.match(sw, /^const CACHE_NAME = 'boonsook-pos-v5-cache-v646';$/m);
+  assert.match(sw, /^const SW_BUILD = '646';$/m);
+  assert.match(sw.split("\n")[1], /^\/\/ v646 \(/, "phase comment บรรทัดบนสุดต้องเป็น v646");
 });

@@ -614,6 +614,31 @@ th { color: var(--muted); font-size: 12px; }
 .pos-cart-item:last-child { border-bottom: none; }
 .pos-cart-item-info { min-width: 0; flex: 1; }
 
+/* ─── Cart Review (Phase 649) — หน้าตรวจรายการก่อนเก็บเงิน ─── */
+.pos-cart-review { display: grid; gap: 8px; }
+.pos-cart-review-item {
+  background: #fff; border: 1px solid var(--line); border-radius: 16px;
+  padding: 12px 14px; box-shadow: var(--shadow);
+}
+.pos-cart-review-item.over { border-color: #dc2626; }
+.pos-cart-review-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.pos-cart-review-top .pos-cart-item-info { overflow-wrap: anywhere; }
+.pos-cart-review-bottom { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; }
+.pos-cart-review-warn { font-size: 12px; font-weight: 700; color: #dc2626; margin-top: 2px; }
+.pos-cart-review-total { font-weight: 900; color: var(--primary2); white-space: nowrap; }
+.pos-cart-review-del {
+  width: 36px; height: 36px; flex-shrink: 0; border: 1px solid var(--line); border-radius: 12px;
+  background: #fff; color: #64748b; font-size: 15px; cursor: pointer; touch-action: manipulation;
+}
+.pos-cart-qty { display: flex; align-items: center; gap: 4px; }
+.pos-cart-qty-btn {
+  width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 14px;
+  background: #fff; color: var(--primary2); font-size: 22px; font-weight: 900;
+  cursor: pointer; touch-action: manipulation;
+}
+.pos-cart-qty-btn:disabled { opacity: .35; cursor: not-allowed; }
+.pos-cart-qty-val { min-width: 44px; text-align: center; font-size: 18px; font-weight: 900; }
+
 /* ─── POS Mobile Responsive ─── */
 @media (max-width: 768px) {
   .pos-action-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
